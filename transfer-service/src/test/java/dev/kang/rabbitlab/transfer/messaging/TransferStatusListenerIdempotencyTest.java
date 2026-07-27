@@ -1,7 +1,9 @@
 package dev.kang.rabbitlab.transfer.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
+import com.rabbitmq.client.Channel;
 import dev.kang.rabbitlab.contracts.BankingEventTypes;
 import dev.kang.rabbitlab.contracts.EventEnvelope;
 import dev.kang.rabbitlab.transfer.domain.Transfer;
@@ -12,11 +14,13 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageProperties;
 
 class TransferStatusListenerIdempotencyTest {
 
     @Test
-    void appliesTheSameStatusEventOnlyOnce() {
+    void appliesTheSameStatusEventOnlyOnce() throws Exception {
         var repository = new CountingTransferRepository();
         var transferId = UUID.fromString("11111111-1111-1111-1111-111111111111");
         repository.save(new Transfer(
@@ -29,13 +33,21 @@ class TransferStatusListenerIdempotencyTest {
         ));
         var listener = new TransferStatusListener(repository);
         var event = statusEvent(transferId, BankingEventTypes.TRANSFER_APPROVED);
+        var channel = mock(Channel.class);
+        var message = messageWithDeliveryTag(48L);
 
-        listener.onMessage(event);
-        listener.onMessage(event);
+        listener.onMessage(event, message, channel);
+        listener.onMessage(event, message, channel);
 
         assertThat(repository.updateCalls).isEqualTo(1);
         assertThat(repository.findById(transferId)).hasValueSatisfying(transfer ->
                 assertThat(transfer.status()).isEqualTo(TransferStatus.APPROVED));
+    }
+
+    private Message messageWithDeliveryTag(long deliveryTag) {
+        var properties = new MessageProperties();
+        properties.setDeliveryTag(deliveryTag);
+        return new Message(new byte[0], properties);
     }
 
     private EventEnvelope<?> statusEvent(UUID transferId, String eventType) {

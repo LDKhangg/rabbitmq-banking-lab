@@ -28,7 +28,7 @@ class TransferStatusFlowLabTest {
         ));
         var listener = new TransferStatusListener(repository);
 
-        listener.onMessage(statusEvent(transferId, BankingEventTypes.TRANSFER_APPROVED, "2026-07-26T00:00:00Z"));
+        listener.onMessage(statusEvent(transferId, BankingEventTypes.TRANSFER_APPROVED, "2026-07-26T00:00:00Z"),);
         listener.onMessage(statusEvent(transferId, BankingEventTypes.TRANSFER_COMPLETED, "2026-07-26T00:00:01Z"));
         listener.onMessage(statusEvent(transferId, BankingEventTypes.TRANSFER_REJECTED, "2026-07-26T00:00:02Z"));
 
