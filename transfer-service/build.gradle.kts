@@ -11,9 +11,16 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
+    implementation("tools.jackson.core:jackson-databind")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-webmvc-test")
+    testImplementation(project(":fraud-service"))
+    testImplementation(project(":ledger-service"))
+    testImplementation(project(":notification-service"))
+    testImplementation("org.springframework:spring-jdbc")
     testImplementation("org.testcontainers:junit-jupiter:1.21.3")
     testImplementation("org.testcontainers:rabbitmq:1.21.3")
+    testImplementation("org.testcontainers:postgresql:1.21.3")
+    testRuntimeOnly("org.postgresql:postgresql")
 }
