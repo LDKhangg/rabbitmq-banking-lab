@@ -1,8 +1,11 @@
 package dev.kang.rabbitlab.fraud.messaging;
 
 import dev.kang.rabbitlab.contracts.BankingEventTypes;
+import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.core.*;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.rabbit.retry.MessageRecoverer;
+import org.springframework.amqp.rabbit.support.ListenerExecutionFailedException;
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -18,6 +21,17 @@ public class FraudMessagingConfiguration {
   @Bean
   JacksonJsonMessageConverter jacksonJsonMessageConverter() {
     return new JacksonJsonMessageConverter();
+  }
+
+  @Bean
+  MessageRecoverer messageRecoverer() {
+    return (message, cause) -> {
+      throw new ListenerExecutionFailedException(
+              "Retry Policy Exhausted",
+              new AmqpRejectAndDontRequeueException("Retry Policy Exhausted", true, cause),
+              message
+      );
+    };
   }
 
   @Bean
