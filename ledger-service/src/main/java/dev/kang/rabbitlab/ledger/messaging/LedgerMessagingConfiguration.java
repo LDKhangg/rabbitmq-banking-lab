@@ -21,8 +21,14 @@ public class LedgerMessagingConfiguration {
 
     @Bean
     Declarables ledgerTopology() {
-        TopicExchange bankingEvents = new TopicExchange(LedgerTopology.BANKING_EVENTS_EXCHANGE,true,false);
-        TopicExchange bankingDlx = new TopicExchange(LedgerTopology.BANKING_DEAD_LETTER_EXCHANGE,true,false);
+        TopicExchange bankingEvents = new TopicExchange(
+                LedgerTopology.BANKING_EVENTS_EXCHANGE,
+                true,
+                false);
+        TopicExchange bankingDlx = new TopicExchange(
+                    LedgerTopology.BANKING_DEAD_LETTER_EXCHANGE,
+                true,
+                false);
         Queue approvedQueue = QueueBuilder.durable(LedgerTopology.TRANSFER_APPROVED_QUEUE)
                 .withArgument("x-dead-letter-exchange",LedgerTopology.BANKING_DEAD_LETTER_EXCHANGE)
                 .withArgument("x-dead-letter-routing-key",LedgerTopology.TRANSFER_APPROVED_DEAD_LETTER_ROUTING_KEY)
