@@ -2,7 +2,9 @@ package dev.kang.rabbitlab.ledger;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.stereotype.Repository;
 
+@Repository
 public class InMemoryLedgerRepository implements LedgerRepository {
 
     private final List<LedgerEntry> entries = new ArrayList<>();

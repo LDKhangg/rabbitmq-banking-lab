@@ -7,7 +7,6 @@ import java.time.Clock;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class TransferApplicationService {
@@ -27,7 +26,6 @@ public class TransferApplicationService {
         this.clock = clock;
     }
 
-    @Transactional
     public TransferResponse create(CreateTransferRequest request) {
         UUID transferId = UUID.randomUUID();
         Transfer transfer = new Transfer(

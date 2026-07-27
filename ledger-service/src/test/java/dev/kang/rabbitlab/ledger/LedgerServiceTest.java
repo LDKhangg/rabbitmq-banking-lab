@@ -17,14 +17,15 @@ class LedgerServiceTest {
 
     @Test
     void recordsDebitAndCreditWhenTransferIsApproved() {
-        var published = new ArrayList<EventEnvelope<?>>() ;
-        var service = new LedgerService(new InMemoryLedgerRepository(), eventId -> true, published::add, Clock.fixed(Instant.parse("2026-07-26T00:00:00Z"), ZoneOffset.UTC), new com.fasterxml.jackson.databind.ObjectMapper());
+        var published = new ArrayList<EventEnvelope<?>>();
+        var service = new LedgerService(new InMemoryLedgerRepository(), published::add, Clock.fixed(Instant.parse("2026-07-26T00:00:00Z"), ZoneOffset.UTC), new com.fasterxml.jackson.databind.ObjectMapper());
 
         service.handle(approvedTransfer());
 
         assertThat(service.ledgerEntries()).hasSize(2);
         assertThat(published).hasSize(1);
         assertThat(published.getFirst().eventType()).isEqualTo(BankingEventTypes.TRANSFER_COMPLETED);
+        assertThat(published.getFirst().eventId()).isNotEqualTo(published.getFirst().correlationId());
     }
 
     private EventEnvelope<TransferDecisionPayload> approvedTransfer() {

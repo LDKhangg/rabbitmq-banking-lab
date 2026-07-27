@@ -33,5 +33,6 @@ class TransferApplicationServiceTest {
         assertThat(repository.findById(response.transferId())).isPresent();
         assertThat(published).hasSize(1);
         assertThat(published.getFirst().eventType()).isEqualTo(BankingEventTypes.TRANSFER_REQUESTED);
+        assertThat(published.getFirst().eventId()).isNotEqualTo(published.getFirst().correlationId());
     }
 }

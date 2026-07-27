@@ -19,23 +19,25 @@ class FraudAssessmentServiceTest {
     @Test
     void approvesTransfersAtOrBelowThreshold() {
         var published = new ArrayList<EventEnvelope<TransferDecisionPayload>>();
-        var service = new FraudAssessmentService(eventId -> true, published::add, Clock.fixed(Instant.parse("2026-07-26T00:00:00Z"), ZoneOffset.UTC));
+        var service = new FraudAssessmentService(published::add, Clock.fixed(Instant.parse("2026-07-26T00:00:00Z"), ZoneOffset.UTC));
 
         service.assess(request(new BigDecimal("10000")));
 
         assertThat(published).hasSize(1);
         assertThat(published.getFirst().eventType()).isEqualTo(BankingEventTypes.TRANSFER_APPROVED);
+        assertThat(published.getFirst().eventId()).isNotEqualTo(published.getFirst().correlationId());
     }
 
     @Test
     void rejectsTransfersAboveThreshold() {
         var published = new ArrayList<EventEnvelope<TransferDecisionPayload>>();
-        var service = new FraudAssessmentService(eventId -> true, published::add, Clock.fixed(Instant.parse("2026-07-26T00:00:00Z"), ZoneOffset.UTC));
+        var service = new FraudAssessmentService(published::add, Clock.fixed(Instant.parse("2026-07-26T00:00:00Z"), ZoneOffset.UTC));
 
         service.assess(request(new BigDecimal("10000.01")));
 
         assertThat(published).hasSize(1);
         assertThat(published.getFirst().eventType()).isEqualTo(BankingEventTypes.TRANSFER_REJECTED);
+        assertThat(published.getFirst().eventId()).isNotEqualTo(published.getFirst().correlationId());
     }
 
     private EventEnvelope<TransferRequestedPayload> request(BigDecimal amount) {

@@ -1,9 +1,6 @@
 package dev.kang.rabbitlab.notification;
 
-import com.rabbitmq.client.Channel;
 import dev.kang.rabbitlab.contracts.EventEnvelope;
-import java.io.IOException;
-import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 
@@ -17,8 +14,7 @@ public class TransferOutcomeListener {
     }
 
     @RabbitListener(queues = NotificationTopology.OUTCOME_QUEUE)
-    public void onMessage(EventEnvelope<?> event, Message message, Channel channel) throws IOException {
+    public void onMessage(EventEnvelope<?> event) {
         service.handle(event);
-        channel.basicAck(message.getMessageProperties().getDeliveryTag(), false);
     }
 }
