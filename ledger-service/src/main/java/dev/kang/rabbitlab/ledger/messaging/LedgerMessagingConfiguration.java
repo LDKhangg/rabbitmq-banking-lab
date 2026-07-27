@@ -1,9 +1,6 @@
 package dev.kang.rabbitlab.ledger.messaging;
 
-import org.springframework.amqp.core.BindingBuilder;
-import org.springframework.amqp.core.Declarables;
-import org.springframework.amqp.core.Queue;
-import org.springframework.amqp.core.TopicExchange;
+import org.springframework.amqp.core.*;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 import org.springframework.context.annotation.Bean;
@@ -24,9 +21,31 @@ public class LedgerMessagingConfiguration {
 
     @Bean
     Declarables ledgerTopology() {
-        var exchange = new TopicExchange(LedgerTopology.BANKING_EVENTS_EXCHANGE, true, false);
-        var queue = new Queue(LedgerTopology.TRANSFER_APPROVED_QUEUE, true);
-        var binding = BindingBuilder.bind(queue).to(exchange).with(LedgerTopology.TRANSFER_APPROVED_ROUTING_KEY);
-        return new Declarables(exchange, queue, binding);
+        TopicExchange bankingEvents = new TopicExchange(LedgerTopology.BANKING_EVENTS_EXCHANGE,true,false);
+        TopicExchange bankingDlx = new TopicExchange(LedgerTopology.BANKING_DEAD_LETTER_EXCHANGE,true,false);
+        Queue approvedQueue = QueueBuilder.durable(LedgerTopology.TRANSFER_APPROVED_QUEUE)
+                .withArgument("x-dead-letter-exchange",LedgerTopology.BANKING_DEAD_LETTER_EXCHANGE)
+                .withArgument("x-dead-letter-routing-key",LedgerTopology.TRANSFER_APPROVED_DEAD_LETTER_ROUTING_KEY)
+                .build();
+        Queue approvedDlq = QueueBuilder.durable(LedgerTopology.TRANSFER_APPROVED_DEAD_LETTER_QUEUE)
+                .build();
+        Binding approvedBinding = BindingBuilder
+                .bind(approvedQueue)
+                .to(bankingEvents)
+                .with(LedgerTopology.TRANSFER_APPROVED_ROUTING_KEY);
+
+        Binding deadLetterBinding = BindingBuilder
+                .bind(approvedDlq)
+                .to(bankingDlx)
+                .with(LedgerTopology.TRANSFER_APPROVED_DEAD_LETTER_ROUTING_KEY);
+
+        return new Declarables(
+                bankingEvents,
+                bankingDlx,
+                approvedQueue,
+                approvedDlq,
+                approvedBinding,
+                deadLetterBinding
+        );
     }
 }
