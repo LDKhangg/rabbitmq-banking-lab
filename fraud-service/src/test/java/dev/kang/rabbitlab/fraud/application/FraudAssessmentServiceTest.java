@@ -41,6 +41,18 @@ class FraudAssessmentServiceTest {
         assertThat(published.getFirst().eventId()).isNotEqualTo(published.getFirst().correlationId());
     }
 
+    @Test
+    void publishesOnlyOneDecisionWhenTheSameEventIsDeliveredTwice() {
+        var published = new ArrayList<EventEnvelope<TransferDecisionPayload>>();
+        var service = new FraudAssessmentService(published::add, Clock.fixed(Instant.parse("2026-07-26T00:00:00Z"), ZoneOffset.UTC));
+        var event = request(new BigDecimal("10000"));
+
+        service.assess(event);
+        service.assess(event);
+
+        assertThat(published).hasSize(1);
+    }
+
     private EventEnvelope<TransferRequestedPayload> request(BigDecimal amount) {
         UUID transferId = UUID.fromString("11111111-1111-1111-1111-111111111111");
         return new EventEnvelope<>(

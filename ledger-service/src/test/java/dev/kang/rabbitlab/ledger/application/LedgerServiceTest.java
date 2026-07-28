@@ -29,6 +29,19 @@ class LedgerServiceTest {
         assertThat(published.getFirst().eventId()).isNotEqualTo(published.getFirst().correlationId());
     }
 
+    @Test
+    void appliesApprovedEventOnlyOnceWhenTheSameEventIsDeliveredTwice() {
+        var published = new ArrayList<EventEnvelope<?>>();
+        var service = new LedgerService(new InMemoryLedgerRepository(), published::add, Clock.fixed(Instant.parse("2026-07-26T00:00:00Z"), ZoneOffset.UTC), new com.fasterxml.jackson.databind.ObjectMapper());
+        var event = approvedTransfer();
+
+        service.handle(event);
+        service.handle(event);
+
+        assertThat(service.ledgerEntries()).hasSize(2);
+        assertThat(published).hasSize(1);
+    }
+
     private EventEnvelope<TransferDecisionPayload> approvedTransfer() {
         UUID transferId = UUID.fromString("11111111-1111-1111-1111-111111111111");
         return new EventEnvelope<>(

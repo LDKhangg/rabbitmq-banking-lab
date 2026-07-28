@@ -35,6 +35,18 @@ class NotificationServiceTest {
         assertThat(inbox.messages().getFirst()).contains("COMPLETED");
     }
 
+    @Test
+    void storesOnlyOneNotificationWhenTheSameOutcomeIsDeliveredTwice() {
+        var inbox = new InMemoryNotificationInbox();
+        var service = new NotificationService(inbox);
+        var event = rejectedEvent();
+
+        service.handle(event);
+        service.handle(event);
+
+        assertThat(inbox.messages()).hasSize(1);
+    }
+
     private EventEnvelope<TransferDecisionPayload> rejectedEvent() {
         UUID transferId = UUID.fromString("11111111-1111-1111-1111-111111111111");
         return new EventEnvelope<>(
