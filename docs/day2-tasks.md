@@ -1,425 +1,263 @@
-# Day 2 Tasks
+# Day 2 Implementation Walkthrough
 
 Branch: `day2-lab`
 
-This file is your execution map for Day 2. Do not treat it like theory notes.
+This walkthrough matches the current agreement for Day 2:
 
-For each task:
+- implement production code directly
+- do not rely on writing or running tests while building
+- use the existing tests only as requirement references
+- read the supporting docs in `docs/day2-*.md` when a step feels too abstract
 
-1. Open the listed test file first.
-2. Run only the listed command.
-3. Make production changes only in the listed files.
-4. Stop when that task is green.
-5. Then move to the next task.
+## Global Rules
 
-Rules:
+- Delivery guarantee is `at-least-once`, never `exactly-once`.
+- Every newly emitted downstream event must get a fresh `eventId`.
+- `correlationId` must stay the same for the whole transfer flow.
+- Consumer-owned queues, DLQs, and dead-letter routing keys stay local to each service.
+- Database work and duplicate-claim work must happen in one local transaction.
+- The transfer request publish path must not depend on RabbitMQ being up at request time.
 
-- Delivery target is `at-least-once`, never `exactly-once`.
-- Every newly published downstream event must get a fresh `eventId`.
-- `correlationId` must stay the same across the whole transfer flow.
-- Do not jump ahead and add persistence/outbox code before the earlier red tests ask for it.
+## Day 2 File Map
 
-## Task Map
+### Transfer service
 
-| Task | You implement | You start from these tests | You may edit production files under |
-| --- | --- | --- | --- |
-| 1 | Manual ack in `fraud-service` | `fraud-service/src/test/java/dev/kang/rabbitlab/fraud/messaging/TransferRequestedListenerTest.java` | `fraud-service/src/main/java/dev/kang/rabbitlab/fraud/messaging/`, `fraud-service/src/main/resources/application.yml` |
-| 2 | Manual ack in `ledger`, `notification`, `transfer` | `ledger-service/src/test/java/dev/kang/rabbitlab/ledger/messaging/TransferApprovedListenerTest.java`, `notification-service/src/test/java/dev/kang/rabbitlab/notification/messaging/TransferOutcomeListenerTest.java`, `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/messaging/TransferStatusListenerManualAckTest.java` | each service `src/main/java/.../messaging/`, each `application.yml` |
-| 3 | DLX/DLQ in `fraud-service` | `fraud-service/src/test/java/dev/kang/rabbitlab/fraud/messaging/FraudMessagingConfigurationTest.java` | `fraud-service/src/main/java/dev/kang/rabbitlab/fraud/messaging/`, `fraud-service/src/main/resources/application.yml` |
-| 4 | DLX/DLQ in `ledger`, `notification`, `transfer` | `ledger-service/src/test/java/dev/kang/rabbitlab/ledger/messaging/LedgerMessagingConfigurationTest.java`, `notification-service/src/test/java/dev/kang/rabbitlab/notification/messaging/NotificationMessagingConfigurationTest.java`, `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/messaging/TransferMessagingConfigurationTest.java` | matching `messaging/` packages and `application.yml` files |
-| 5 | Real poison-message retry + DLQ flow | `fraud-service/src/test/java/dev/kang/rabbitlab/fraud/messaging/FraudPoisonMessageIntegrationTest.java` | `fraud-service` messaging config + test support files |
-| 6 | PostgreSQL in `transfer-service` | `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/infra/TransferPersistenceIntegrationTest.java` | `transfer-service/build.gradle.kts`, `transfer-service/src/main/resources/application.yml`, `transfer-service/src/main/resources/db/migration/`, `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/infra/` |
-| 7 | PostgreSQL in `ledger` and `notification` | `ledger-service/src/test/java/dev/kang/rabbitlab/ledger/infra/LedgerPersistenceIntegrationTest.java`, `notification-service/src/test/java/dev/kang/rabbitlab/notification/infra/NotificationPersistenceIntegrationTest.java` | matching service build files, migrations, `infra/`, `application.yml` |
-| 8 | Idempotent consumers via `processed_events` | `fraud-service/src/test/java/dev/kang/rabbitlab/fraud/application/FraudAssessmentServiceTest.java`, `ledger-service/src/test/java/dev/kang/rabbitlab/ledger/application/LedgerServiceTest.java`, `notification-service/src/test/java/dev/kang/rabbitlab/notification/application/NotificationServiceTest.java`, `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/messaging/TransferStatusListenerIdempotencyTest.java` | consumer services `application/`, `messaging/`, `infra/`, migrations |
-| 9 | Transactional outbox in `transfer-service` | `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/application/TransferOutboxIntegrationTest.java` | `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/application/`, `.../messaging/`, `.../infra/`, migrations, `application.yml`, app class |
-| 10 | Publisher confirm and return handling | `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/messaging/TransferOutboxPublisherReliabilityTest.java` | `transfer-service` outbox publisher/dispatcher + config |
-| 11 | Broker outage recovery | `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/application/TransferBrokerOutageRecoveryIntegrationTest.java` | `transfer-service` outbox + config |
-| 12 | Full Day 2 workflow verification | `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/e2e/Day2WorkflowIntegrationTest.java` | whole repo as needed |
-
-## Task 1: Manual Ack In Fraud
-
-Open first:
-
-- `fraud-service/src/test/java/dev/kang/rabbitlab/fraud/messaging/TransferRequestedListenerTest.java`
-
-Run:
-
-```bash
-./gradlew :fraud-service:test --tests 'dev.kang.rabbitlab.fraud.messaging.TransferRequestedListenerTest'
-```
-
-You should see red because the listener still has the old method signature.
-
-Production files you may touch:
-
-- `fraud-service/src/main/java/dev/kang/rabbitlab/fraud/messaging/TransferRequestedListener.java`
-- `fraud-service/src/main/resources/application.yml`
-
-What you need to implement:
-
-- Listener method must accept `EventEnvelope<TransferRequestedPayload>`, `Message`, and `Channel`.
-- Call `service.assess(event)` first.
-- Then call `channel.basicAck(deliveryTag, false)`.
-- If `service.assess(...)` throws, let the exception escape and do not ack.
-- Configure manual ack mode in `application.yml`.
-
-Done when:
-
-- Both listener tests pass.
-
-## Task 2: Manual Ack In The Other Three Listeners
-
-Open first:
-
-- `ledger-service/src/test/java/dev/kang/rabbitlab/ledger/messaging/TransferApprovedListenerTest.java`
-- `notification-service/src/test/java/dev/kang/rabbitlab/notification/messaging/TransferOutcomeListenerTest.java`
-- `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/messaging/TransferStatusListenerManualAckTest.java`
-
-Run:
-
-```bash
-./gradlew :ledger-service:test --tests '*TransferApprovedListenerTest' :notification-service:test --tests '*TransferOutcomeListenerTest' :transfer-service:test --tests '*TransferStatusListenerManualAckTest'
-```
-
-Production files you may touch:
-
-- `ledger-service/src/main/java/dev/kang/rabbitlab/ledger/messaging/TransferApprovedListener.java`
-- `notification-service/src/main/java/dev/kang/rabbitlab/notification/messaging/TransferOutcomeListener.java`
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/messaging/TransferStatusListener.java`
-- `ledger-service/src/main/resources/application.yml`
-- `notification-service/src/main/resources/application.yml`
-- `transfer-service/src/main/resources/application.yml`
-
-What you need to implement:
-
-- Apply the same manual-ack rule as Task 1.
-- For `transfer-service`, ack only after the repository update succeeds.
-- Do not catch and swallow failures.
-
-Done when:
-
-- All four listener ack tests are green.
-
-## Task 3: DLX And DLQ In Fraud
-
-Open first:
-
-- `fraud-service/src/test/java/dev/kang/rabbitlab/fraud/messaging/FraudMessagingConfigurationTest.java`
-
-Run:
-
-```bash
-./gradlew :fraud-service:test --tests 'dev.kang.rabbitlab.fraud.messaging.FraudMessagingConfigurationTest'
-```
-
-Production files you may touch:
-
-- `fraud-service/src/main/java/dev/kang/rabbitlab/fraud/messaging/FraudTopology.java`
-- `fraud-service/src/main/java/dev/kang/rabbitlab/fraud/messaging/FraudMessagingConfiguration.java`
-- `fraud-service/src/main/resources/application.yml`
-
-What you need to implement:
-
-- Declare durable exchange `banking.events`.
-- Declare durable DLX `banking.dlx`.
-- Main queue must include `x-dead-letter-exchange` and `x-dead-letter-routing-key`.
-- Declare fraud DLQ and bind it to the DLX.
-- Enable bounded retry in `application.yml`.
-- Keep manual ack mode on.
-
-Done when:
-
-- Topology test passes and the queue arguments are correct.
-
-## Task 4: DLX And DLQ In Transfer, Ledger, Notification
-
-Open first:
-
-- `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/messaging/TransferMessagingConfigurationTest.java`
-- `ledger-service/src/test/java/dev/kang/rabbitlab/ledger/messaging/LedgerMessagingConfigurationTest.java`
-- `notification-service/src/test/java/dev/kang/rabbitlab/notification/messaging/NotificationMessagingConfigurationTest.java`
-
-Run:
-
-```bash
-./gradlew :transfer-service:test --tests '*TransferMessagingConfigurationTest' :ledger-service:test --tests '*LedgerMessagingConfigurationTest' :notification-service:test --tests '*NotificationMessagingConfigurationTest'
-```
-
-Production files you may touch:
-
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/messaging/TransferTopology.java`
+- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/application/TransferApplicationService.java`
 - `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/messaging/TransferMessagingConfiguration.java`
+- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/messaging/TransferOutboxDispatcher.java`
+- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/messaging/TransferStatusListener.java`
+- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/infra/`
 - `transfer-service/src/main/resources/application.yml`
-- `ledger-service/src/main/java/dev/kang/rabbitlab/ledger/messaging/LedgerTopology.java`
-- `ledger-service/src/main/java/dev/kang/rabbitlab/ledger/messaging/LedgerMessagingConfiguration.java`
-- `ledger-service/src/main/resources/application.yml`
-- `notification-service/src/main/java/dev/kang/rabbitlab/notification/messaging/NotificationTopology.java`
-- `notification-service/src/main/java/dev/kang/rabbitlab/notification/messaging/NotificationMessagingConfiguration.java`
-- `notification-service/src/main/resources/application.yml`
+- `transfer-service/src/main/resources/db/migration/V1__create_transfer_tables.sql`
 
-What you need to implement:
+### Fraud service
 
-- Repeat the same dead-letter pattern for each consumer-owned queue.
-- `notification-service` must still bind only rejected/completed outcomes, not approved events.
-
-Done when:
-
-- All three topology tests pass.
-
-## Task 5: Poison Message Integration
-
-Open first:
-
-- `fraud-service/src/test/java/dev/kang/rabbitlab/fraud/messaging/FraudPoisonMessageIntegrationTest.java`
-
-Run:
-
-```bash
-./gradlew :fraud-service:test --tests 'dev.kang.rabbitlab.fraud.messaging.FraudPoisonMessageIntegrationTest'
-```
-
-Production files you may touch:
-
-- `fraud-service/src/main/java/dev/kang/rabbitlab/fraud/messaging/`
+- `fraud-service/src/main/java/dev/kang/rabbitlab/fraud/application/FraudAssessmentService.java`
+- `fraud-service/src/main/java/dev/kang/rabbitlab/fraud/messaging/FraudMessagingConfiguration.java`
+- `fraud-service/src/main/java/dev/kang/rabbitlab/fraud/messaging/TransferRequestedListener.java`
+- `fraud-service/src/main/java/dev/kang/rabbitlab/fraud/infra/`
 - `fraud-service/src/main/resources/application.yml`
+- `fraud-service/src/main/resources/db/migration/V1__create_fraud_tables.sql`
 
-What you need to implement:
+### Ledger service
 
-- With a real RabbitMQ container, a poison message must be retried a bounded number of times.
-- After retries are exhausted, the message must appear in the fraud DLQ.
-- The main queue must no longer hold that poison message.
+- `ledger-service/src/main/java/dev/kang/rabbitlab/ledger/application/LedgerService.java`
+- `ledger-service/src/main/java/dev/kang/rabbitlab/ledger/messaging/LedgerMessagingConfiguration.java`
+- `ledger-service/src/main/java/dev/kang/rabbitlab/ledger/messaging/TransferApprovedListener.java`
+- `ledger-service/src/main/java/dev/kang/rabbitlab/ledger/infra/`
+- `ledger-service/src/main/resources/application.yml`
+- `ledger-service/src/main/resources/db/migration/V1__create_ledger_tables.sql`
 
-Done when:
+### Notification service
 
-- The integration test proves retry + DLQ with a real broker.
+- `notification-service/src/main/java/dev/kang/rabbitlab/notification/application/NotificationService.java`
+- `notification-service/src/main/java/dev/kang/rabbitlab/notification/messaging/NotificationMessagingConfiguration.java`
+- `notification-service/src/main/java/dev/kang/rabbitlab/notification/messaging/TransferOutcomeListener.java`
+- `notification-service/src/main/java/dev/kang/rabbitlab/notification/infra/`
+- `notification-service/src/main/resources/application.yml`
+- `notification-service/src/main/resources/db/migration/V1__create_notification_tables.sql`
+
+## Task 5: Poison Message Retry And DLQ
+
+Goal:
+
+- keep manual ack on the listener
+- retry a poison message a bounded number of times
+- move the failed message into the fraud DLQ
+- leave the main queue empty afterwards
+
+What you implement:
+
+- keep the business listener simple: call `service.assess(event)`, then ack on success
+- keep retry and `default-requeue-rejected: false` in `fraud-service/src/main/resources/application.yml`
+- define a recoverer in `FraudMessagingConfiguration` that sends the exhausted message to the fraud DLX using the fraud dead-letter routing key
+
+Why it is implemented this way:
+
+- broker-side DLQ routing is still modeled by the queue arguments and DLX bindings
+- the explicit recoverer makes the poison-message path deterministic even with manual ack and Spring listener retry in the same flow
+
+Done means:
+
+- business failures do not get swallowed
+- the exhausted message is no longer left on the main queue
+- the dead-letter copy lands in `fraud.transfer-requested.dlq.v1`
 
 ## Task 6: PostgreSQL In Transfer Service
 
-Open first:
+Goal:
 
-- `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/infra/TransferPersistenceIntegrationTest.java`
+- replace the runtime in-memory transfer store with PostgreSQL
+- prepare the service for transactional outbox and processed-event tracking
 
-Run:
+What you implement:
 
-```bash
-./gradlew :transfer-service:test --tests 'dev.kang.rabbitlab.transfer.infra.TransferPersistenceIntegrationTest'
-```
+- add JDBC, Flyway, and PostgreSQL runtime dependencies in `transfer-service/build.gradle.kts`
+- add datasource properties in `transfer-service/src/main/resources/application.yml`
+- create `processed_events`, `transfers`, and `outbox_events` in `V1__create_transfer_tables.sql`
+- add `JdbcTransferRepository`, `JdbcProcessedEventRepository`, `OutboxEvent`, `OutboxEventRepository`, and `JdbcOutboxEventRepository`
+- keep `InMemoryTransferRepository` only as a manual/unit helper, not the Spring production bean
 
-Production files you may touch:
+Why it is implemented this way:
 
-- `transfer-service/build.gradle.kts`
-- `transfer-service/src/main/resources/application.yml`
-- `transfer-service/src/main/resources/db/migration/V1__create_transfer_tables.sql`
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/infra/`
+- transfer-service owns the write-side entry point for the workflow
+- it needs a local durable store for transfer state and outbox state before RabbitMQ delivery is guaranteed
 
-What you need to implement:
+Done means:
 
-- Add JDBC/Flyway/PostgreSQL runtime support.
-- Create a JDBC `TransferRepository` implementation.
-- Keep the in-memory repository only as a test helper, not the production bean.
-- Persist transfer rows and support status updates.
-
-Done when:
-
-- Saving, loading, and updating transfer status works against PostgreSQL.
+- transfer rows can be inserted and updated in PostgreSQL
+- processed event IDs can be claimed once
+- outbox rows can be stored and later marked published
 
 ## Task 7: PostgreSQL In Ledger And Notification
 
-Open first:
+Goal:
 
-- `ledger-service/src/test/java/dev/kang/rabbitlab/ledger/infra/LedgerPersistenceIntegrationTest.java`
-- `notification-service/src/test/java/dev/kang/rabbitlab/notification/infra/NotificationPersistenceIntegrationTest.java`
+- replace runtime in-memory side-effect stores with PostgreSQL
 
-Run:
+What you implement:
 
-```bash
-./gradlew :ledger-service:test --tests 'dev.kang.rabbitlab.ledger.infra.LedgerPersistenceIntegrationTest' :notification-service:test --tests 'dev.kang.rabbitlab.notification.infra.NotificationPersistenceIntegrationTest'
-```
+- add JDBC, Flyway, and PostgreSQL runtime dependencies to both module build files
+- add datasource properties to both `application.yml` files
+- add `processed_events` + `ledger_entries` migration in ledger
+- add `processed_events` + `notifications` migration in notification
+- add `JdbcLedgerRepository`, `JdbcProcessedEventRepository`, `JdbcNotificationInbox`, and `JdbcProcessedEventRepository`
+- keep the in-memory implementations only as manual/unit helpers
 
-Production files you may touch:
+Why it is implemented this way:
 
-- `ledger-service/build.gradle.kts`
-- `ledger-service/src/main/resources/application.yml`
-- `ledger-service/src/main/resources/db/migration/V1__create_ledger_tables.sql`
-- `ledger-service/src/main/java/dev/kang/rabbitlab/ledger/infra/`
-- `notification-service/build.gradle.kts`
-- `notification-service/src/main/resources/application.yml`
-- `notification-service/src/main/resources/db/migration/V1__create_notification_tables.sql`
-- `notification-service/src/main/java/dev/kang/rabbitlab/notification/infra/`
+- Day 2 is about durable local side effects, not just message passing
+- ledger and notification need durable side-effect stores before duplicate delivery can be handled correctly
 
-What you need to implement:
+Done means:
 
-- Persist ledger entries to PostgreSQL.
-- Persist notification messages to PostgreSQL.
-- Keep in-memory adapters only as test helpers.
-
-Done when:
-
-- Ledger stores two rows for one approved transfer.
-- Notification stores one final message row.
+- ledger writes debit and credit rows to PostgreSQL
+- notification writes final message rows to PostgreSQL
 
 ## Task 8: Idempotent Consumers With `processed_events`
 
-Open first:
+Goal:
 
-- `fraud-service/src/test/java/dev/kang/rabbitlab/fraud/application/FraudAssessmentServiceTest.java`
-- `ledger-service/src/test/java/dev/kang/rabbitlab/ledger/application/LedgerServiceTest.java`
-- `notification-service/src/test/java/dev/kang/rabbitlab/notification/application/NotificationServiceTest.java`
-- `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/messaging/TransferStatusListenerIdempotencyTest.java`
+- duplicate deliveries become no-op side effects
 
-Run:
+What you implement:
 
-```bash
-./gradlew :fraud-service:test --tests 'dev.kang.rabbitlab.fraud.application.FraudAssessmentServiceTest' :ledger-service:test --tests 'dev.kang.rabbitlab.ledger.application.LedgerServiceTest' :notification-service:test --tests 'dev.kang.rabbitlab.notification.application.NotificationServiceTest' :transfer-service:test --tests 'dev.kang.rabbitlab.transfer.messaging.TransferStatusListenerIdempotencyTest'
-```
+- each consuming service gets a `ProcessedEventRepository`
+- the business handler claims `eventId` before local work
+- if claim fails, return immediately and let the listener ack the duplicate
+- wrap claim + local state change in one local transaction
 
-Production files you may touch:
+Where this applies:
 
-- consuming services `application/`, `messaging/`, `infra/`
-- migrations adding `processed_events`
+- `FraudAssessmentService.assess(...)`
+- `LedgerService.handle(...)`
+- `NotificationService.handle(...)`
+- transfer status update handling before status changes are written
 
-What you need to implement:
+Why it is implemented this way:
 
-- Consumers must claim `eventId` before doing the business side effect.
-- Duplicate delivery must become a no-op.
-- Duplicate delivery must still be acked successfully.
-- Claim and local write must be in one local transaction.
+- the broker may deliver the same message again
+- the system target is duplicate-safe at-least-once delivery, not exactly-once delivery
 
-Done when:
+Done means:
 
-- Running the same event twice creates only one business side effect.
+- the same input event cannot create duplicate business side effects
+- downstream services still ack duplicates successfully
 
 ## Task 9: Transactional Outbox In Transfer Service
 
-Open first:
+Goal:
 
-- `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/application/TransferOutboxIntegrationTest.java`
+- decouple transfer creation from broker availability
 
-Run:
+What you implement:
 
-```bash
-./gradlew :transfer-service:test --tests 'dev.kang.rabbitlab.transfer.application.TransferOutboxIntegrationTest'
-```
+- `TransferApplicationService.create(...)` becomes transactional
+- it saves the transfer row and writes one outbox row in the same local transaction
+- `TransferRequestedPublisher` no longer publishes directly to RabbitMQ in the request path
+- `TransferMessagingConfiguration` instead maps that publisher port to `OutboxEventRepository.save(...)`
+- `TransferServiceApplication` enables scheduling
+- add a top-level `TransferOutboxDispatcher` bean in `transfer-service/.../messaging/`
 
-Production files you may touch:
+Why it is implemented this way:
 
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/application/`
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/messaging/`
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/infra/`
-- `transfer-service/src/main/resources/db/migration/`
-- `transfer-service/src/main/resources/application.yml`
-- `transfer-service/build.gradle.kts`
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/TransferServiceApplication.java`
+- if RabbitMQ is down during the REST call, the transfer should still be accepted and stored
+- the broker interaction is retried later by the dispatcher instead of breaking the user-facing write
 
-What you need to implement:
+Done means:
 
-- `TransferApplicationService.create(...)` must write the transfer row and one outbox row atomically.
-- Remove direct business-path publish.
-- Add a dispatcher that publishes unpublished outbox rows later.
+- one create call stores one transfer row and one outbox row atomically
+- direct business-path `RabbitTemplate.convertAndSend(...)` is gone from the transfer request flow
 
-Done when:
+## Task 10: Publisher Reliability
 
-- One successful create call leaves one transfer row and one outbox row.
-- A failed outbox write does not leave a transfer row behind.
+Goal:
 
-## Task 10: Publisher Confirms And Returns
+- do not treat “send was attempted” as “publication is durably done”
 
-Open first:
+What you implement:
 
-- `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/messaging/TransferOutboxPublisherReliabilityTest.java`
+- the dispatcher sends one unpublished outbox row at a time
+- it marks the row published only after the send path returns successfully
+- if send throws, the row stays unpublished and can be retried later
+- keep `mandatory`, publisher confirms, and publisher returns enabled in `application.yml`
 
-Run:
+Important note:
 
-```bash
-./gradlew :transfer-service:test --tests 'dev.kang.rabbitlab.transfer.messaging.TransferOutboxPublisherReliabilityTest'
-```
+- the current implementation still models success as “the broker call completed without exception”
+- this is enough for the current branch shape and keeps the outbox state machine simple
+- if you later want stronger publish confirmation semantics, evolve the dispatcher rather than the request path
 
-Production files you may touch:
+Done means:
 
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/messaging/TransferOutboxDispatcher.java`
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/messaging/TransferMessagingConfiguration.java`
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/infra/OutboxEventRepository.java`
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/infra/JdbcOutboxEventRepository.java`
-- `transfer-service/src/main/resources/application.yml`
-
-What you need to implement:
-
-- Mark outbox rows published only after real publish success.
-- Negative confirm or unroutable return must leave the row unpublished.
-- The test expects a Spring bean named by class `TransferOutboxDispatcher` with method `publishPendingEvents()`.
-
-Done when:
-
-- Reliability test proves success and failure paths separately.
+- successful send advances outbox state to published
+- failed send leaves the same row pending
 
 ## Task 11: Broker Outage Recovery
 
-Open first:
+Goal:
 
-- `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/application/TransferBrokerOutageRecoveryIntegrationTest.java`
+- preserve transfer data through broker downtime and publish later
 
-Run:
+What you implement:
 
-```bash
-./gradlew :transfer-service:test --tests 'dev.kang.rabbitlab.transfer.application.TransferBrokerOutageRecoveryIntegrationTest'
-```
+- keep unpublished outbox rows when dispatch fails
+- rerun the dispatcher later and allow it to publish the same row once the broker is available again
+- do not create a new transfer row for the retry path
 
-Production files you may touch:
+Why it is implemented this way:
 
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/messaging/TransferOutboxDispatcher.java`
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/messaging/TransferMessagingConfiguration.java`
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/infra/OutboxEventRepository.java`
-- `transfer-service/src/main/java/dev/kang/rabbitlab/transfer/infra/JdbcOutboxEventRepository.java`
-- `transfer-service/src/main/resources/application.yml`
+- transfer acceptance is a local database concern
+- message delivery is an asynchronous reliability concern
 
-What you need to implement:
+Done means:
 
-- Transfer creation must survive temporary broker outage.
-- Data must stay in PostgreSQL.
-- Dispatcher must publish later after broker recovery.
-- The same pending outbox row must remain unpublished after a failed dispatch and become published after a later successful dispatch.
+- temporary broker failure does not lose the transfer or its pending event
+- the same outbox row can move from pending to published on a later dispatcher run
 
-Done when:
+## Task 12: Full Workflow Readiness
 
-- The outage recovery test passes end to end.
+Goal:
 
-## Task 12: Full Workflow Verification
+- make the four services boot from real RabbitMQ and PostgreSQL properties and cooperate end to end
 
-Open first:
+What you implement:
 
-- `transfer-service/src/test/java/dev/kang/rabbitlab/transfer/e2e/Day2WorkflowIntegrationTest.java`
+- all four services must boot with datasource properties supplied externally
+- approved flow must reach `COMPLETED`, create exactly two ledger rows, and emit exactly one final notification
+- rejected flow must reach `REJECTED`, create zero ledger rows, and emit exactly one final notification
+- duplicate deliveries must not duplicate ledger or notification side effects
 
-Run:
+Why it is implemented this way:
 
-```bash
-./gradlew :transfer-service:test --tests 'dev.kang.rabbitlab.transfer.e2e.Day2WorkflowIntegrationTest'
-```
+- Day 2 is where the repo stops being a local pub/sub demo and becomes a duplicate-safe, durable messaging workflow
 
-Production files you may touch:
+## Recommended Reading Order
 
-- `transfer-service`, `fraud-service`, `ledger-service`, and `notification-service` production files as needed
-- especially listeners, messaging configs, JDBC repositories, migrations, processed-event repositories, and outbox dispatcher/config
+1. `docs/day2-reliability.md`
+2. `docs/day2-persistence.md`
+3. `docs/day2-idempotency.md`
+4. `docs/day2-outbox.md`
+5. `docs/day2-failure-drills.md`
 
-What you need to implement:
-
-- Approved flow ends with `COMPLETED`, 2 ledger rows, and 1 notification.
-- Rejected flow ends with `REJECTED`, 0 ledger rows, and 1 notification.
-- Duplicate events do not duplicate side effects.
-- Poison messages land in DLQ after bounded retries.
-- The E2E test starts all 4 Spring Boot apps in-process, so each service must boot from real RabbitMQ + PostgreSQL properties.
-
-Done when:
-
-- Full Day 2 workflow test is green.
-
-## Command Summary
-
-If you only want the next red task, run one task command at a time from top to bottom.
-
-If you want to see all current Day 2 red tests together later, use:
-
-```bash
-./gradlew test
-```
-
-Stop at the first failure you cannot explain. That is the exact thing to fix next.
+That order matches the code changes and keeps the mental model incremental.

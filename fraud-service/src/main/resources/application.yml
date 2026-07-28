@@ -1,9 +1,17 @@
 spring:
+  datasource:
+    url: ${FRAUD_DATASOURCE_URL:jdbc:postgresql://localhost:5432/fraud_db}
+    username: ${FRAUD_DATASOURCE_USERNAME:postgres}
+    password: ${FRAUD_DATASOURCE_PASSWORD:postgres}
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME:guest}
     password: ${RABBITMQ_PASSWORD:guest}
+    template:
+      mandatory: true
+    publisher-confirm-type: correlated
+    publisher-returns: true
 
     listener:
       simple:

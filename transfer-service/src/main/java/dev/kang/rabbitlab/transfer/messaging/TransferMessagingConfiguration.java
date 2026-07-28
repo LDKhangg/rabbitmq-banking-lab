@@ -1,8 +1,14 @@
 package dev.kang.rabbitlab.transfer.messaging;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import dev.kang.rabbitlab.transfer.infra.OutboxEventRepository;
+import java.nio.charset.StandardCharsets;
 import org.springframework.amqp.core.*;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -10,11 +16,17 @@ import org.springframework.context.annotation.Configuration;
 public class TransferMessagingConfiguration {
 
     @Bean
-    TransferRequestedPublisher transferRequestedPublisher(RabbitTemplate rabbitTemplate) {
-        return event -> rabbitTemplate.convertAndSend(
+    ObjectMapper objectMapper() {
+        return JsonMapper.builder().findAndAddModules().build();
+    }
+
+    @Bean
+    TransferRequestedPublisher transferRequestedPublisher(OutboxEventRepository outboxEventRepository, ObjectMapper objectMapper) {
+        return event -> outboxEventRepository.save(
+                event.correlationId(),
                 TransferTopology.BANKING_EVENTS_EXCHANGE,
                 event.eventType(),
-                event
+                toJson(objectMapper, event)
         );
     }
 
@@ -83,5 +95,23 @@ public class TransferMessagingConfiguration {
                 completedBinding,
                 deadLetterBinding
         );
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "transfer.outbox.dispatcher.enabled", havingValue = "true", matchIfMissing = true)
+    TransferOutboxDispatcher transferOutboxDispatcher(
+            OutboxEventRepository outboxEventRepository,
+            RabbitTemplate rabbitTemplate
+    ) {
+        return new TransferOutboxDispatcher(outboxEventRepository, rabbitTemplate);
+    }
+
+    private static String toJson(ObjectMapper objectMapper, Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        }
+        catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Failed to serialize outbox event", exception);
+        }
     }
 }
